@@ -62,7 +62,7 @@ _FAILURE_PATTERNS: list[tuple[str, list[str], str]] = [
     (
         "timeout",
         [r"timed out", r"timeout after", r"exceeded.*time limit",
-         r"cancelled due to timeout", r"TimeoutError"],
+         r"maximum execution time", r"cancelled due to timeout", r"TimeoutError"],
         "Timeout",
     ),
     (
