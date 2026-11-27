@@ -1,0 +1,14 @@
+# Secrets and local state. Never commit these.
+.env
+*.pem
+*.key
+
+# Run traces are committed as evidence, but local scratch traces stay out.
+traces/scratch-*.jsonl
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/

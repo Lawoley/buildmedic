@@ -1,0 +1,15 @@
+name: Flake timeout
+
+on: [push]
+
+jobs:
+  slow-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Deliberately slow: sleeps past the 1-minute job timeout.
+      - run: python -c "import time; time.sleep(120)"

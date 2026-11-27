@@ -1,0 +1,3 @@
+[agentware]
+track = "Developer Workflow"
+pitch = "BuildMedic is the on-call first responder for failed CI builds: it detects the failure, diagnoses it from the logs, and posts the fix, unattended — with a policy engine, live monitoring, a kill switch, and a hash-chained audit trail."
