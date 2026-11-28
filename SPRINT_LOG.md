@@ -245,3 +245,47 @@ test), demo repo not seeded on GitHub (needs the push first).
   landed on a real repo. Proven live now: detection, policy path,
   retry-once, clean stop, closed verifiable trace. Full evidence:
   ../stones-review-2026-11-28.md §7.
+
+## Live smoke run, fourth attempt — Sat 28 Nov 2026, ~22:14 WAT: DIAGNOSIS LANDED
+
+- **Root cause of the transport drop, isolated by A/B probe against
+  the real endpoint:** the log endpoint 302-redirects to a signed
+  URL on `productionresultssa2.blob.core.windows.net`. urllib
+  copies the `Authorization` header onto the redirected request;
+  the blob service treats any Authorization header as an auth
+  attempt and rejects the download (HTTP 401 in tonight's probes;
+  the connection dropped outright on the two earlier live
+  attempts). curl succeeds because it never forwards credentials
+  cross-host. Same URL, same minute: with the header → failure,
+  without → 200, 15,969 bytes.
+- **Fix:** `_CrossHostRedirectHandler` in `src/github_client.py`
+  strips `Authorization` whenever a redirect crosses hosts (the
+  signed URL's signature is the credential; nothing else about the
+  transport changed — retry-once and never-retry-writes untouched).
+  Live clients install it as urllib's opener. One pinning test
+  added (local API stand-in 302-redirecting to a blob stand-in
+  that 401s any authed request): fails on the pre-fix client,
+  passes on the fixed one. **Suite: 57 → 58, all passing.**
+- **Re-run live, unattended, same target** (run 46188861859;
+  pre-state verified 0 comments / 0 issues / 1 run). The log
+  arrived (199 lines). Trace
+  `run-20261128-211425-807f3026e41a.jsonl`: 16 events, chain
+  verified intact, closed `run_finished` / **COMPLETED**.
+- **Landed on GitHub (API-verified):** exactly one diagnosis
+  commit comment —
+  https://github.com/Lawoley/buildmedic-demo/commit/870270828c8846f0e0fe6665c87330012606a65b#commitcomment-212286412
+  — and exactly one tracking issue —
+  https://github.com/Lawoley/buildmedic-demo/issues/1. No
+  duplicates.
+- **One honest note on the diagnosis content:** the CI run as
+  executed failed at collection with `ModuleNotFoundError: No
+  module named 'calculator'` (the workflow runs plain `pytest`;
+  the local seed check ran `python -m pytest`, which puts the
+  repo root on sys.path and reaches the designed divide-by-zero
+  failure instead). BuildMedic diagnosed the log as it actually
+  was — it quoted that real evidence line and classified it
+  "Dependency / install error" under the stub planner's rules.
+- **Target Acceptance: PERFORMED.** A full unattended live run —
+  detect → policy → log fetch → classify → post diagnosis →
+  open tracking issue → closed, hash-verified trace — has landed
+  on a real repository. Full evidence: ../stones-review-2026-11-28.md §7.

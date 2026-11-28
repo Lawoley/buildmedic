@@ -15,6 +15,13 @@ no run_finished event. These tests pin the fixed behaviour:
   nothing posted).
 - loop level: an unexpected exception mid-run still closes the trace
   with run_finished, the error recorded.
+- transport level (second live defect, found the same night): the
+  job-log endpoint 302-redirects to a signed blob URL that rejects
+  any request carrying an Authorization header; urllib forwards the
+  header across hosts by default, so the download never landed even
+  with the crash fixed. The client must strip Authorization on a
+  cross-host redirect — pinned by TestLogDownloadCrossHostRedirect,
+  which fails on the pre-fix client (401 after the one retry).
 """
 
 import http.client
@@ -236,6 +243,94 @@ class TestRunOnceClosesTraceOnUnexpectedError(unittest.TestCase):
             self.assertEqual(len(errors), 1)
             self.assertIn("RuntimeError", errors[0]["data"]["error"])
             self.assertFalse(os.path.exists(outbox))  # nothing posted
+
+
+class _BlobHandler(BaseHTTPRequestHandler):
+    """Signed-URL stand-in (Azure Blob): the signature in the URL is
+    the credential, so any Authorization header is an auth attempt
+    and is rejected with 401 — the real service's behaviour."""
+
+    seen_auth = []
+
+    def do_GET(self):
+        _BlobHandler.seen_auth.append(self.headers.get("Authorization"))
+        if self.headers.get("Authorization"):
+            body = b"Server failed to authenticate the request."
+            self.send_response(401)
+        else:
+            body = LOG_TEXT.encode()
+            self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class _RedirectingApiHandler(BaseHTTPRequestHandler):
+    """API stand-in whose log endpoint 302-redirects to the blob."""
+
+    blob_base = ""
+
+    def do_GET(self):
+        if "/actions/jobs/8001/logs" in self.path:
+            self.send_response(302)
+            self.send_header(
+                "Location", f"{self.blob_base}/signed/log-8001.txt?sig=x"
+            )
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        else:
+            body = b"{}"
+            self.send_response(404)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class TestLogDownloadCrossHostRedirect(unittest.TestCase):
+    """The log download must survive GitHub's cross-host redirect.
+
+    Fails on the pre-fix client: urllib forwards Authorization to
+    the blob stand-in, which answers 401 on both attempts and the
+    client raises GitHubError.
+    """
+
+    def setUp(self):
+        self._backoff = gc.RETRY_BACKOFF_SECONDS
+        gc.RETRY_BACKOFF_SECONDS = 0
+        self._api_base = gc.API_BASE
+        _BlobHandler.seen_auth = []
+        self.blob = HTTPServer(("127.0.0.1", 0), _BlobHandler)
+        threading.Thread(
+            target=self.blob.serve_forever, daemon=True
+        ).start()
+        _RedirectingApiHandler.blob_base = (
+            f"http://127.0.0.1:{self.blob.server_address[1]}"
+        )
+        self.api = HTTPServer(("127.0.0.1", 0), _RedirectingApiHandler)
+        threading.Thread(
+            target=self.api.serve_forever, daemon=True
+        ).start()
+        gc.API_BASE = f"http://127.0.0.1:{self.api.server_address[1]}"
+
+    def tearDown(self):
+        gc.API_BASE = self._api_base
+        gc.RETRY_BACKOFF_SECONDS = self._backoff
+        self.api.shutdown()
+        self.blob.shutdown()
+
+    def test_log_download_strips_authorization_across_redirect(self):
+        client = GitHubClient(repo=REPO, token="test-token")
+        log = client.get_job_log(8001)
+        self.assertEqual(log, LOG_TEXT)
+        # Exactly one blob hit, and the token never reached it.
+        self.assertEqual(_BlobHandler.seen_auth, [None])
 
 
 if __name__ == "__main__":

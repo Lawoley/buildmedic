@@ -16,6 +16,17 @@ Behaviour on failure:
   * Writes: NEVER retried. A blind retry of a POST whose first attempt
     may have landed would double-post a comment or open a duplicate
     issue. A failed write raises GitHubError and the run stops cleanly.
+  * Redirects: the job-log endpoint answers 302 to a signed URL on
+    Azure Blob Storage. urllib copies every header — including
+    Authorization — onto the redirected request; the blob service
+    treats any Authorization header as an auth attempt and rejects
+    the download (HTTP 401, or the connection dropped outright, as
+    on the first two live attempts). The redirect handler below
+    strips Authorization whenever a redirect crosses hosts, the way
+    curl does; the signed URL needs no header, the signature in it
+    is the credential. Proven against the real endpoint 28 Nov:
+    with the header forwarded the download fails, without it the
+    same URL returns 200 and the full log.
 
 Every write method is called by the agent loop only after the Policy
 Engine has returned ALLOW for that exact action (see src/main.py).
@@ -28,6 +39,7 @@ import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 API_BASE = "https://api.github.com"
@@ -37,6 +49,25 @@ RETRY_BACKOFF_SECONDS = 2
 
 class GitHubError(Exception):
     """A GitHub call failed (reads: after the one retry)."""
+
+
+class _CrossHostRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Never forward the Authorization header to a different host.
+
+    See the module docstring: GitHub's log download 302-redirects to
+    a signed blob URL, and the blob service rejects any request that
+    carries an Authorization header. Same-host redirects (none in
+    the API paths used here) keep the header untouched.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            old_host = urllib.parse.urlparse(req.full_url).netloc
+            new_host = urllib.parse.urlparse(newurl).netloc
+            if new_host != old_host:
+                new.remove_header("Authorization")
+        return new
 
 
 class GitHubClient:
@@ -55,6 +86,14 @@ class GitHubClient:
         self.outbox_path = outbox_path or os.environ.get(
             "BUILDMEDIC_OUTBOX", "outbox.jsonl"
         )
+        if not fixture_dir:
+            # Live mode: route urllib through the redirect handler
+            # above. _request calls urllib.request.urlopen, which
+            # honours the installed opener; installing the same
+            # handler again (watch mode, tests) is harmless.
+            urllib.request.install_opener(
+                urllib.request.build_opener(_CrossHostRedirectHandler())
+            )
 
     # -- public read paths -------------------------------------------------
 
