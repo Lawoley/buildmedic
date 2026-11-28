@@ -97,7 +97,32 @@ def run_once(
     policy: PolicyEngine,
     kill: KillSwitch | None = None,
 ) -> str:
-    """One full pass. Returns the trace path (trace.close's return)."""
+    """One full pass. Returns the trace path (trace.close's return).
+
+    The trace ALWAYS closes with a run_finished event. Expected
+    failures (GitHubError, policy refusals, kills) close themselves
+    inside _run_once; anything unexpected is caught here, recorded in
+    the trace as a run_error event, and the run closes FAILED — the
+    first live run (28 Nov) died mid-flight on an uncaught exception
+    and left its trace open, which must never happen again.
+    """
+    try:
+        return _run_once(client, trace, policy, kill)
+    except Exception as exc:  # noqa: BLE001 — the trace must close
+        error = f"{type(exc).__name__}: {exc}"
+        try:
+            trace.event("run_error", {"error": error})
+        except RuntimeError:
+            pass  # trace already closed; nothing more can be recorded
+        return trace.close("FAILED", f"unexpected error: {error}")
+
+
+def _run_once(
+    client: GitHubClient,
+    trace: TraceWriter,
+    policy: PolicyEngine,
+    kill: KillSwitch | None = None,
+) -> str:
     run = _Run(client, trace, policy, kill)
     trace.event("job_card_loaded", {
         "repo": policy.job_card.repo,

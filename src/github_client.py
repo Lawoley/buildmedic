@@ -8,7 +8,11 @@ verifiable by reading the outbox. That is the judge demo path.
 
 Behaviour on failure:
   * Reads: retry once with backoff, then raise GitHubError. The caller
-    stops cleanly and records the failure in the trace.
+    stops cleanly and records the failure in the trace. Connection-level
+    failures (a dropped connection mid-response, a reset, a broken
+    pipe) count as failures here, exactly like an HTTP error — the
+    first live run (28 Nov) died on an uncaught RemoteDisconnected
+    because the retry handler did not recognise them.
   * Writes: NEVER retried. A blind retry of a POST whose first attempt
     may have landed would double-post a comment or open a duplicate
     issue. A failed write raises GitHubError and the run stops cleanly.
@@ -19,6 +23,7 @@ Engine has returned ALLOW for that exact action (see src/main.py).
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import time
@@ -217,7 +222,19 @@ class GitHubClient:
                     request, timeout=TIMEOUT_SECONDS
                 ) as response:
                     return response.read().decode("utf-8")
-            except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError) as exc:
+            except (
+                urllib.error.URLError,
+                urllib.error.HTTPError,
+                TimeoutError,
+                # Connection-level failures raised from getresponse() /
+                # the socket layer, not from urllib's error handling:
+                # RemoteDisconnected, BadStatusLine, IncompleteRead
+                # (http.client.HTTPException family) and resets /
+                # broken pipes (ConnectionError family). Same
+                # documented path: retry once, then GitHubError.
+                http.client.HTTPException,
+                ConnectionError,
+            ) as exc:
                 last_error = exc
                 if attempt == 1 and retry:
                     time.sleep(RETRY_BACKOFF_SECONDS)
