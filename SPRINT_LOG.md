@@ -216,3 +216,32 @@ test), demo repo not seeded on GitHub (needs the push first).
   stop case in `src/github_client.py`, and close the trace on
   unexpected exceptions in `run_once` — then the same unattended
   run again. Full evidence: ../stones-review-2026-11-28.md §7.
+
+## Live smoke run, third attempt — Sat 28 Nov 2026, ~22:10 WAT
+
+- **The crash defect is fixed** (commit 179dce1): `_request` now
+  treats connection-level failures (`http.client.HTTPException`,
+  `ConnectionError`) as retry-once-then-`GitHubError`, and
+  `run_once` closes the trace with `run_finished` on ANY exit path,
+  recording unexpected exceptions as `run_error`. Five regression
+  tests added (`tests/test_resilience.py`): **suite 52 → 57, all
+  passing.**
+- **Re-run live, unattended, same target** (run 46188861859;
+  pre-state verified 0 comments / 0 issues / 1 run). GitHub dropped
+  the log download again — first attempt and retry both. This time
+  the run behaved exactly as AGENT.md promises: `tool_call_failed`
+  recorded, trace `run-20261128-211014-36beb127081d.jsonl` closed
+  `run_finished` / FAILED, chain intact, exit code 0.
+- **No diagnosis posted** — the log never arrived, so no write path
+  was reached (by design). Post-run API check: still 0 comments,
+  0 issues, 0 PRs, 1 workflow run. No duplicates.
+- **New finding:** a curl probe of the same log endpoint returned
+  200 (1 redirect, 15,969 bytes) seconds later — the endpoint is
+  healthy; the drop is specific to the client's urllib transport
+  against GitHub's log redirect. Documented, not fixed (one fix
+  per pass); next pass investigates the transport with curl as the
+  working reference.
+- Target Acceptance remains **NOT PERFORMED** — no write has
+  landed on a real repo. Proven live now: detection, policy path,
+  retry-once, clean stop, closed verifiable trace. Full evidence:
+  ../stones-review-2026-11-28.md §7.
