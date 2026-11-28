@@ -170,3 +170,21 @@ test), demo repo not seeded on GitHub (needs the push first).
   credentials anywhere, including git history).
 - Commit history so far: e5901de (skeleton + spine). Tests, trap round 1,
   and this log to be committed next.
+
+## Live smoke run attempt — Sat 28 Nov 2026, ~21:51 WAT
+
+- The fine-grained token arrived (two repos: buildmedic +
+  buildmedic-demo), lifting blocker #2 halfway: API reads verified
+  working against both repos.
+- Seed tests verified failing locally before any push: 1 failed /
+  3 passed, `ZeroDivisionError` in `test_divide_by_zero`, as designed.
+  Seed commit prepared in a scratch repo (f1e3c28) with
+  `.github/workflows/ci.yml` (on: push).
+- **Push rejected by GitHub:** the token lacks the **Workflows**
+  permission GitHub requires to push workflow files ("without
+  `workflow` scope"). Nothing landed — buildmedic-demo is still empty,
+  0 workflow runs. BuildMedic itself never ran.
+- Target Acceptance remains **NOT PERFORMED**. Next action is
+  Joseph's: add "Workflows: Read and write" to the token, then the
+  smoke procedure re-runs unchanged. Full evidence:
+  ../stones-review-2026-11-28.md §7.
