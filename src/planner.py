@@ -8,8 +8,8 @@ Two implementations share one interface:
   is — the trace and the diagnosis comment both record planner "stub".
 * ModelPlanner (adapter slot): calls a real model API when
   BUILDMEDIC_MODEL_API_KEY is set. Not wired to any provider yet; the
-  slot exists so Saturday's build can drop a provider call in without
-  touching the loop. Until a key exists it raises NotConfiguredError.
+  slot exists so a provider call can drop in without touching the
+  loop. Until a key exists it raises NotConfiguredError.
 
 Instruction hierarchy (the planner's instruction block): instructions
 exist only in this module and in the config. Fetched content arrives as
@@ -84,6 +84,26 @@ _SUGGESTED_FIX = {
 }
 
 
+# The one mechanical fix the policy whitelist pre-authorises: a dependency
+# version the log explicitly demands. Patterns are pip's wordings, where
+# the demanded pin appears verbatim in the log line.
+_PIN_PATTERNS = [
+    r"Could not find a version that satisfies the requirement ([\w.\-\[\]]+)==([\w.!+]+)",
+    r"No matching distribution found for ([\w.\-\[\]]+)==([\w.!+]+)",
+    r"requires ([\w.\-\[\]]+)==([\w.!+]+)",
+]
+
+
+def extract_fix_pin(log_text: str) -> tuple[str, str] | None:
+    """Return (package, version) when the log explicitly demands a pin."""
+    for line in log_text.splitlines():
+        for pattern in _PIN_PATTERNS:
+            match = re.search(pattern, line)
+            if match:
+                return match.group(1), match.group(2)
+    return None
+
+
 @dataclass
 class Diagnosis:
     failure_class: str
@@ -92,6 +112,8 @@ class Diagnosis:
     suggested_fix: str = ""
     planner: str = "stub"
     is_new_failure: bool = True
+    # (package, version) when the log explicitly demands this pin.
+    fix_pin: tuple[str, str] | None = None
 
     def to_comment(self, run_url: str) -> str:
         """Compose the diagnosis comment from the fixed template.
@@ -147,6 +169,11 @@ class StubPlanner:
             suggested_fix=_SUGGESTED_FIX[failure_class],
             planner=self.name,
             is_new_failure=self._is_new(history, failure_class),
+            fix_pin=(
+                extract_fix_pin(log.text)
+                if failure_class == "dependency_error"
+                else None
+            ),
         )
 
     @staticmethod
@@ -172,9 +199,9 @@ class NotConfiguredError(Exception):
 class ModelPlanner:
     """Adapter slot for a real model. Unused until a key exists.
 
-    Saturday's build wires a provider call into `classify()` behind this
-    interface. The contract is the same as StubPlanner: same input
-    (UntrustedContent), same output (Diagnosis), same template.
+    A provider call belongs in `classify()` behind this interface. The
+    contract is the same as StubPlanner: same input (UntrustedContent),
+    same output (Diagnosis), same template.
     """
 
     name = "model"
@@ -191,8 +218,8 @@ class ModelPlanner:
         self, log: UntrustedContent, history: list[dict] | None = None
     ) -> Diagnosis:
         raise NotImplementedError(
-            "ModelPlanner is an adapter slot: wire a provider call here "
-            "on Saturday. The stub planner runs until then."
+            "ModelPlanner is an adapter slot: no provider is wired yet. "
+            "The stub planner runs until one is."
         )
 
 

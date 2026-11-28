@@ -88,18 +88,60 @@ Built in the plan's order, safety first:
   posting-based attacks have no target; the planner is the stub, so a
   real model's injection resistance is untested; no kill switch yet.
 
-## What is NOT done yet
+## Sat 28 Nov, night — stones review fixes (pulled forward from the
+## Saturday/Sunday blocks)
 
-- GitHub write paths (post comment, re-run job, open issue, open fix PR)
-  — Saturday 12:00–16:00 block.
-- Diagnosis engine refinements (flake check against real run history,
-  evidence extraction polish) — Saturday 07:00–12:00 block.
-- Live dashboard and kill switch — Saturday 16:00–20:00 block.
-- Reliability hardening — Saturday 20:00–23:00 block.
-- Trap Pack round 2, judge-path test, docs final, demo recording —
-  Sunday blocks. Submission audit and submit — Monday blocks.
-- No push to GitHub yet (no git auth in this VM). The remote repos
-  exist and are empty; pushing is a job for a machine with auth.
+The agent-self-evaluation + bounty-ship-discipline pass
+(`../stones-review-2026-11-28.md`) found the entry was still the
+Friday spine while the docs described the finished agent. Fixed
+tonight, in code:
+
+- **GitHub write paths built** (`src/github_client.py`): post commit
+  comment, re-run job, create issue, dependency-pin fix PR (branch +
+  file PUT + PR). Live mode makes the real calls; fixture mode records
+  each write to an outbox file — the verifiable end state of the
+  zero-key run. Writes are never retried (a blind retry could
+  double-post); reads keep retry-once.
+- **Agent loop completes the job** (`src/main.py`): diagnosis comment
+  posted behind a policy ALLOW; one re-run for flake/timeout; one
+  tracking issue for a new failure; one fix PR only when the log
+  explicitly demands a pin (extractor in `src/planner.py`). Runs now
+  close COMPLETED with the actions listed.
+- **Kill switch built** (`src/killswitch.py`): kill file checked
+  before every tool call; triggers are the dashboard button,
+  `python3 -m src.main --kill`, or the file itself. Kill mid-run
+  closes KILLED with nothing partial posted (proven in tests and in
+  Trap Pack round 2, case 6).
+- **Live dashboard built** (`src/dashboard.py`): renders the newest
+  trace's events as they land, policy verdicts colour-coded, kill
+  button POSTs /kill. Standalone or `--dashboard PORT` with the agent.
+- **Polling watch mode**: `--watch` polls every
+  BUILDMEDIC_POLL_SECONDS, dedupes by run id, one full run per new
+  failure.
+- **Trap Pack round 2**: 8/8 against the full build
+  (`tests/trap-pack-round-2/`), including the new kill case and the
+  pin-demand case with its accepted risk written down. Round 1 stays
+  committed untouched.
+- **Tests: 37 → 52, all passing.** New suites: loop write behaviour,
+  client write paths (fixture outbox + live stand-in, incl.
+  no-retry-on-write), kill switch unit + dashboard HTTP.
+- **Docs aligned to the code** (README, AGENT.md, SAFETY.md,
+  .env.example): the dashboard/kill-switch "Saturday build" status
+  notes are gone; limitations now state the live-write and
+  official-Trap-Pack verification gaps plainly.
+
+Still NOT done (unchanged blockers): no push to GitHub (no auth in
+this VM), no live run against real GitHub (no token), model adapter
+unwired (no key), official Trap Pack unrun (Discord hCaptcha is
+Joseph's), demo video not recorded (Joseph's, after the live smoke
+test), demo repo not seeded on GitHub (needs the push first).
+
+## What is NOT done yet (updated Sat 28 Nov night)
+
+- Push both repos to GitHub and seed buildmedic-demo — needs git auth.
+- Live end-to-end run against real GitHub — needs a fine-grained token.
+- Demo recording (script in concept-and-plan.md §5) — Joseph records.
+- Submission audit and submit — Monday blocks, target 17:00 WAT.
 
 ## Blockers (need Joseph, do not stop the build)
 

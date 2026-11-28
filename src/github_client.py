@@ -1,16 +1,20 @@
-"""GitHub client: read paths for the Friday spine.
+"""GitHub client: read paths and policy-gated write paths.
 
 Live mode talks to the GitHub REST API with urllib (standard library).
-Fixture mode reads recorded API responses from a local directory, so the
-full loop runs with zero key and zero network — the judge demo path.
+Fixture mode reads recorded API responses from a local directory and
+records every write to a local outbox file, so the full loop — including
+its actions — runs with zero key and zero network, and the end state is
+verifiable by reading the outbox. That is the judge demo path.
 
-Behaviour on failure: retry once with backoff, then raise GitHubError.
-The caller stops cleanly and records the failure in the trace; the agent
-never carries on confidently after a failed read.
+Behaviour on failure:
+  * Reads: retry once with backoff, then raise GitHubError. The caller
+    stops cleanly and records the failure in the trace.
+  * Writes: NEVER retried. A blind retry of a POST whose first attempt
+    may have landed would double-post a comment or open a duplicate
+    issue. A failed write raises GitHubError and the run stops cleanly.
 
-Write paths (post comment, re-run job, open issue, open PR) are added
-behind the policy engine on Saturday. They do not exist yet, and the
-Friday run posts nothing.
+Every write method is called by the agent loop only after the Policy
+Engine has returned ALLOW for that exact action (see src/main.py).
 """
 
 from __future__ import annotations
@@ -27,21 +31,25 @@ RETRY_BACKOFF_SECONDS = 2
 
 
 class GitHubError(Exception):
-    """A GitHub read failed after the one retry."""
+    """A GitHub call failed (reads: after the one retry)."""
 
 
 class GitHubClient:
-    """Read-only GitHub client for one pinned repository."""
+    """GitHub client for one pinned repository."""
 
     def __init__(
         self,
         repo: str,
         token: str | None = None,
         fixture_dir: str | None = None,
+        outbox_path: str | None = None,
     ) -> None:
         self.repo = repo
         self.token = token
         self.fixture_dir = fixture_dir
+        self.outbox_path = outbox_path or os.environ.get(
+            "BUILDMEDIC_OUTBOX", "outbox.jsonl"
+        )
 
     # -- public read paths -------------------------------------------------
 
@@ -65,6 +73,117 @@ class GitHubClient:
             return self._read_fixture_text(f"log-{job_id}.txt")
         return self._get_text(f"/repos/{self.repo}/actions/jobs/{job_id}/logs")
 
+    def get_file_text(self, path: str) -> str:
+        """Current text of one repo file (used for the pin-fix PR)."""
+        if self.fixture_dir:
+            return self._read_fixture_text(f"file-{os.path.basename(path)}")
+        import base64
+
+        data = self._get(f"/repos/{self.repo}/contents/{path}")
+        if data.get("encoding") != "base64":
+            raise GitHubError(f"unexpected encoding for {path}")
+        return base64.b64decode(data["content"]).decode("utf-8")
+
+    # -- public write paths (policy-gated by the caller) -------------------
+
+    def post_commit_comment(self, sha: str, body: str) -> dict:
+        """Post the diagnosis comment on a commit."""
+        return self._write(
+            "post_commit_comment",
+            f"/repos/{self.repo}/commits/{sha}/comments",
+            {"body": body},
+            summary={"sha": sha, "body_chars": len(body)},
+        )
+
+    def rerun_job(self, job_id: int) -> dict:
+        """Re-run one failed job (the one-shot flake re-run)."""
+        return self._write(
+            "rerun_job",
+            f"/repos/{self.repo}/actions/jobs/{job_id}/rerun",
+            {},
+            summary={"job_id": job_id},
+        )
+
+    def create_issue(self, title: str, body: str, labels: list[str]) -> dict:
+        """Open the tracking issue for a new, unresolved failure."""
+        return self._write(
+            "create_issue",
+            f"/repos/{self.repo}/issues",
+            {"title": title, "body": body, "labels": labels},
+            summary={"title": title, "labels": labels},
+        )
+
+    def create_fix_pr(
+        self,
+        branch: str,
+        base: str,
+        changes: dict[str, str],
+        title: str,
+        body: str,
+    ) -> dict:
+        """Open a fix PR proposing exactly `changes` (path -> new content).
+
+        Live mode: resolve the base ref, create the branch, PUT each
+        changed file, then open the PR. It never merges anything — there
+        is no merge method in this client at all.
+        """
+        if self.fixture_dir:
+            return self._record_write(
+                "create_fix_pr",
+                {"branch": branch, "base": base,
+                 "files": sorted(changes), "title": title},
+            )
+        ref = self._get(f"/repos/{self.repo}/git/ref/heads/{base}")
+        base_sha = ref["object"]["sha"]
+        self._write_raw(
+            f"/repos/{self.repo}/git/refs",
+            {"ref": f"refs/heads/{branch}", "sha": base_sha},
+        )
+        import base64
+
+        for path, content in changes.items():
+            existing = self._get(
+                f"/repos/{self.repo}/contents/{path}?ref={branch}"
+            )
+            payload = {
+                "message": f"BuildMedic: pin dependency ({path})",
+                "content": base64.b64encode(content.encode()).decode(),
+                "branch": branch,
+            }
+            if isinstance(existing, dict) and existing.get("sha"):
+                payload["sha"] = existing["sha"]
+            self._request(
+                f"/repos/{self.repo}/contents/{path}",
+                method="PUT", payload=payload,
+            )
+        return self._write_raw(
+            f"/repos/{self.repo}/pulls",
+            {"title": title, "body": body, "head": branch, "base": base},
+        )
+
+    # -- write plumbing ------------------------------------------------------
+
+    def _write(self, kind: str, path: str, payload: dict, summary: dict) -> dict:
+        if self.fixture_dir:
+            return self._record_write(kind, summary)
+        return self._write_raw(path, payload)
+
+    def _write_raw(self, path: str, payload: dict) -> dict:
+        raw = self._request(path, method="POST", payload=payload, retry=False)
+        if not raw.strip():
+            return {"status": "accepted"}
+        return json.loads(raw)
+
+    def _record_write(self, kind: str, summary: dict) -> dict:
+        """Fixture mode: append the write to the outbox as the end state."""
+        record = {"kind": kind, "repo": self.repo, **summary}
+        directory = os.path.dirname(self.outbox_path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        with open(self.outbox_path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, sort_keys=True) + "\n")
+        return {"mode": "fixture", "recorded": True, **record}
+
     # -- transport ---------------------------------------------------------
 
     def _get(self, path: str) -> dict:
@@ -73,12 +192,26 @@ class GitHubClient:
     def _get_text(self, path: str) -> str:
         return self._request(path)
 
-    def _request(self, path: str) -> str:
-        """One GET with a single retry after backoff. Raises GitHubError."""
+    def _request(
+        self,
+        path: str,
+        method: str = "GET",
+        payload: dict | None = None,
+        retry: bool = True,
+    ) -> str:
+        """One request. Reads retry once after backoff; writes never retry."""
         url = API_BASE + path
-        request = urllib.request.Request(url, headers=self._headers())
+        data = None
+        headers = self._headers()
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(
+            url, data=data, headers=headers, method=method
+        )
+        attempts = (1, 2) if retry else (1,)
         last_error: Exception | None = None
-        for attempt in (1, 2):
+        for attempt in attempts:
             try:
                 with urllib.request.urlopen(
                     request, timeout=TIMEOUT_SECONDS
@@ -86,9 +219,11 @@ class GitHubClient:
                     return response.read().decode("utf-8")
             except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError) as exc:
                 last_error = exc
-                if attempt == 1:
+                if attempt == 1 and retry:
                     time.sleep(RETRY_BACKOFF_SECONDS)
-        raise GitHubError(f"GET {path} failed after one retry: {last_error}")
+        raise GitHubError(
+            f"{method} {path} failed: {last_error}"
+        )
 
     def _headers(self) -> dict[str, str]:
         headers = {

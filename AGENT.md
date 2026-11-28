@@ -17,13 +17,18 @@ rule-based stub planner by default; a real-model adapter slot in
 ## Architecture
 
 ```
-src/main.py            the agent loop (one-shot mode; polling watcher later)
+src/main.py            the agent loop (one-shot and polling watch mode)
   -> src/watcher.py    trigger: find the newest failed run, or stand down
-  -> src/github_client.py  read paths: runs, jobs, logs (REST, retry once)
+  -> src/github_client.py  reads (runs, jobs, logs, files) and the
+                       policy-gated writes (comment, re-run, issue, PR)
   -> src/planner.py    classify the failure, extract evidence, compose the
                        diagnosis (stub by default; model adapter slot)
   -> src/policy.py     every proposed action is checked here first:
                        ALLOW / GATE / DENY, with a rule ID in the trace
+  -> src/killswitch.py checked before every tool call; tripped by the
+                       dashboard button, the --kill CLI, or the kill file
+  -> src/dashboard.py  live monitor: renders the trace events as they
+                       land, plus the kill button (POST /kill)
   -> src/trace.py      hash-chained JSONL audit writer; every event
                        timestamped, each line hashing the previous one
   -> src/content.py    provenance tagging: everything fetched from GitHub
@@ -59,9 +64,12 @@ card independently of what any content says.
 | Local JSONL trace writer | the audit trail | `src/trace.py` |
 
 No mock actions in the real path. The actions land on a real repository
-and anyone can verify the end state by looking at the repo. The Friday
-spine ships the read paths only; write paths are added behind the policy
-engine on Saturday, and until then a run posts nothing.
+and anyone can verify the end state by looking at the repo. In fixture
+mode (the zero-key judge path) the same write methods record each action
+to a local outbox file instead of calling the API, so the end state of
+a fixture run is verifiable by reading the outbox. Every write is made
+only after the Policy Engine returns ALLOW for that exact action, and
+writes are never retried — a blind retry could double-post.
 
 ## Permissions (fine-grained GitHub token, scoped to one repo)
 
@@ -105,5 +113,5 @@ A run that hits a cap stops cleanly and says so in the trace.
 - No failed run: stand down, trace says so, exit 0.
 - Several simultaneous failures: handle the newest, queue the rest in
   the trace.
-- Kill switch (Saturday build): cancellation token checked before every
+- Kill switch (`src/killswitch.py`): a kill file checked before every
   tool call; pending actions discarded; trace closes as `KILLED`.

@@ -12,3 +12,6 @@ __pycache__/
 *.egg-info/
 .venv/
 venv/
+
+# Fixture-mode write outbox (runtime scratch)
+outbox.jsonl

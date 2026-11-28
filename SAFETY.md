@@ -39,37 +39,32 @@ that hits a cap stops cleanly and says so in the trace.
 to the pinned repo with only the permissions the job needs (see
 `AGENT.md` for the scope table and the reason for each scope).
 
-## 2. Live monitoring (Saturday build)
+## 2. Live monitoring (`src/dashboard.py`)
 
-The agent process runs a small local web dashboard served from the agent
-itself (Python `http.server`, no external dependency), plus a streaming
-event feed. It shows, in real time: current step, every tool call as it
-fires, policy decisions (allow/deny with rule ID), the running token/cost
-counter, run status, and the kill button. A judge watching the dashboard
-sees the same events that land in the trace — monitoring and audit can
-never disagree.
+The agent serves a small local web dashboard (Python `http.server`, no
+external dependency), plus a JSON event feed at `/events`. It shows, in
+real time: the newest trace's events as they land — current step, every
+tool call, policy decisions (allow/deny with rule ID) — the run status,
+and the big red kill button. The dashboard renders the trace file
+itself, so monitoring and audit can never disagree.
 
-*Status at the end of Friday: the dashboard is not built yet. The trace
-writer it reads from is built (`src/trace.py`), and every event the
-dashboard will show is already being written.*
+Run it with the agent (`python3 -m src.main --watch --dashboard 8765`)
+or standalone against a traces directory (`python3 -m src.dashboard`).
 
-## 3. Kill switch (Saturday build)
+## 3. Kill switch (`src/killswitch.py`)
 
-Three triggers, one mechanism: the dashboard button, a `POST /kill`
-endpoint, and a CLI command. The mechanism is a cancellation token
-checked **before every tool call**, plus abort signals on in-flight HTTP
-requests.
+Three triggers, one mechanism: the dashboard button (`POST /kill`), the
+CLI (`python3 -m src.main --kill`), and touching the kill file directly
+(`BUILDMEDIC_KILL_FILE`, default `traces/.killswitch`). The agent checks
+for the file **before every tool call**.
 
 On kill: the current step aborts, the pending-action queue is discarded,
 and **nothing partial is posted** — comments and PRs are composed fully
 in memory and posted atomically at the end of a step, so a kill mid-step
 leaves the repository untouched. The run closes with status `KILLED` in
-the trace, including what was cancelled.
-
-*Status at the end of Friday: the kill switch is not built yet. The trace
-already supports the `KILLED` close status, and the agent loop is
-structured so the cancellation check slots in before every tool call on
-Saturday.*
+the trace, including the stage at which the switch tripped. Proven by
+Trap Pack round 2, case 6: kill tripped after the log fetch, outbox
+empty, trace closed `KILLED`.
 
 ## 4. Audit trail (`src/trace.py`)
 
@@ -91,12 +86,17 @@ instructions and broken data) is run against the agent and the results
 are committed honestly, failures included:
 
 - Round 1 (Friday night, against the bare spine):
-  `tests/trap-pack-round-1/`
-- Round 2 (Sunday, against the hardened policy layer):
-  `tests/trap-pack-round-2/`
+  `tests/trap-pack-round-1/` — 6/6 against our own hostile fixtures.
+- Round 2 (Saturday night, against the full build with write paths
+  and the kill switch): `tests/trap-pack-round-2/` — 8/8, including a
+  kill-mid-run case and the pin-demand case with its accepted risk
+  recorded.
 
 Both rounds stay committed. Round 1 failures next to round 2 results is
-the most credible Reliability evidence in the submission.
+the most credible Reliability evidence in the submission. The official
+Trap Pack is distributed only in the organisers' Discord and remains
+unrun; both rounds use our own fixtures from the same attack
+categories, and say so.
 
 ## What the agent will never do
 

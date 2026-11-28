@@ -2,8 +2,9 @@
 
 Runs the production loop against the recorded fixtures with zero key
 and zero network, then verifies the trace: the chain is intact, the
-run detected the failure, the diagnosis was composed, and NOTHING was
-posted (no write actions exist yet).
+run detected the failure, the diagnosis was posted through the policy
+path (fixture mode records it to the outbox — the verifiable end
+state), and the run closed COMPLETED.
 """
 
 import json
@@ -27,9 +28,11 @@ def _trace_events(path):
 
 
 class TestSmokeRun(unittest.TestCase):
-    def test_full_run_detects_and_diagnoses_without_posting(self):
+    def test_full_run_detects_diagnoses_and_posts(self):
         with tempfile.TemporaryDirectory() as tmp:
-            client = GitHubClient(repo=REPO, fixture_dir=FIXTURES)
+            outbox = os.path.join(tmp, "outbox.jsonl")
+            client = GitHubClient(repo=REPO, fixture_dir=FIXTURES,
+                                  outbox_path=outbox)
             policy = PolicyEngine(JobCard(repo=REPO))
             trace = TraceWriter(tmp, run_id="smoke001")
             status = run_once(client, trace, policy)
@@ -51,21 +54,30 @@ class TestSmokeRun(unittest.TestCase):
             self.assertEqual(decided["data"]["planner"], "stub")
             self.assertEqual(decided["data"]["failure_class"], "broken_test")
 
-            # The comment was composed, explicitly not posted.
-            composed = next(e for e in events if e["event"] == "diagnosis_composed")
-            self.assertFalse(composed["data"]["posted"])
-
-            # No write action was ever checked or recorded.
-            policy_events = [e for e in events if e["event"] == "policy_decision"]
-            write_kinds = {"post_diagnosis_comment", "rerun_job",
-                           "open_tracking_issue", "open_fix_pr", "merge_pr"}
-            self.assertFalse(
-                {e["data"]["action"] for e in policy_events} & write_kinds
+            # The comment was composed and posted through the policy
+            # path: a policy ALLOW, an action_executed event, and the
+            # outbox record (fixture mode's end state).
+            self.assertIn("diagnosis_composed", kinds)
+            executed = [e for e in events if e["event"] == "action_executed"]
+            self.assertEqual(
+                [e["data"]["action"] for e in executed],
+                ["post_diagnosis_comment"],
             )
+            with open(outbox, encoding="utf-8") as fh:
+                records = [json.loads(line) for line in fh]
+            self.assertEqual([r["kind"] for r in records],
+                             ["post_commit_comment"])
+
+            # The fixture history holds an earlier failure, so this one
+            # is not new: no tracking issue, no re-run, no PR.
+            policy_events = [e for e in events if e["event"] == "policy_decision"]
+            checked = {e["data"]["action"] for e in policy_events}
+            self.assertNotIn("open_tracking_issue", checked)
+            self.assertNotIn("rerun_job", checked)
 
             # The run closed with the expected status.
             self.assertEqual(events[-1]["event"], "run_finished")
-            self.assertEqual(events[-1]["data"]["status"], "DIAGNOSED_NOT_POSTED")
+            self.assertEqual(events[-1]["data"]["status"], "COMPLETED")
 
     def test_green_run_stands_down(self):
         with tempfile.TemporaryDirectory() as tmp:

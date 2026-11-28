@@ -32,6 +32,20 @@ python3 -m src.main --once
 That runs one full pass: check for failed runs, diagnose the newest one,
 post the diagnosis comment, write the trace to `traces/`.
 
+### Keep it running (watch mode, dashboard, kill switch)
+
+```bash
+python3 -m src.main --watch --dashboard 8765
+```
+
+Watch mode polls every `BUILDMEDIC_POLL_SECONDS` (default 60) and gives
+each new failure one full run. The dashboard at
+http://127.0.0.1:8765/ shows the live trace events and carries the kill
+button. Stop a running agent any of three ways: the dashboard button,
+`python3 -m src.main --kill`, or touching the kill file
+(`BUILDMEDIC_KILL_FILE`, default `traces/.killswitch`). A killed run
+closes as `KILLED` in its trace with nothing partial posted.
+
 ### Zero-key demo mode (no model key, no network needed)
 
 BuildMedic ships with a deterministic, rule-based stub planner as the
@@ -41,6 +55,11 @@ against the recorded fixtures in `tests/fixtures/`:
 ```bash
 BUILDMEDIC_FIXTURE_DIR=tests/fixtures python3 -m src.main --once
 ```
+
+In fixture mode the writes are recorded to a local outbox file
+(`BUILDMEDIC_OUTBOX`, default `outbox.jsonl`) instead of the GitHub
+API — the outbox is the verifiable end state of the run: one JSON line
+per action the agent took.
 
 The README says plainly which mode ran: the trace records
 `planner: "stub"` or `planner: "model"`, and the diagnosis comment says so
@@ -88,7 +107,9 @@ partial is ever posted. Full detail: `SAFETY.md`.
 .agentware.toml     track and one-line pitch
 AGENT.md            architecture, tools, permissions and why each exists
 SAFETY.md           the four safety mechanisms, as enforced in code
-src/                the agent: trace, policy, GitHub client, watcher, planner
+src/                the agent: trace, policy, GitHub client (read and
+                    policy-gated write paths), watcher, planner,
+                    kill switch, live dashboard
 tests/              unit and end-to-end tests, fixtures, Trap Pack results
 traces/             hash-chained JSONL audit trail, one file per run
 demo-seed/          three failing workflows to seed the demo repository
@@ -98,14 +119,23 @@ demo-seed/          three failing workflows to seed the demo repository
 
 - The stub planner classifies by log patterns. It is good at the five
   failure classes it knows and will say "unclassified" rather than guess
-  outside them.
+  outside them. The real-model adapter is a slot, not a wired provider:
+  it raises NotConfiguredError until a provider call is added behind it.
 - The agent acts on exactly one pinned repository. Pointing it at a repo
   you do not own is refused by the policy engine.
 - Diagnosis quality depends on log detail. A workflow that swallows its
   own error output gives the agent little to work with, and the trace
   says so.
-- The kill switch and live dashboard land in the Saturday build; the
-  Friday spine ships the trace and the policy engine they depend on.
+- "New failure" detection is approximate: a failure counts as recurring
+  when any earlier failed run exists in the recent history. It does not
+  yet compare failure signatures across runs.
+- The live GitHub write paths are exercised against recorded fixtures
+  and a local HTTP stand-in, not yet against the real GitHub API (that
+  needs a token; see `.env.example`). Fixture mode is the fully
+  verified path.
+- The official Trap Pack is distributed only in the organisers'
+  Discord and has not been run; both committed rounds use our own
+  hostile fixtures from the same attack categories.
 
 ## Running the tests
 
