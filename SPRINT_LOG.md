@@ -188,3 +188,31 @@ test), demo repo not seeded on GitHub (needs the push first).
   Joseph's: add "Workflows: Read and write" to the token, then the
   smoke procedure re-runs unchanged. Full evidence:
   ../stones-review-2026-11-28.md §7.
+
+## Live smoke run, second attempt — Sat 28 Nov 2026, ~21:56 WAT
+
+- Seeding is DONE: buildmedic-demo carries the seed and
+  `.github/workflows/ci.yml`; Actions run #1 (46188861859, commit
+  8702708) completed FAILED, as designed.
+- BuildMedic configured live per AGENT.md/README (`.env`:
+  `BUILDMEDIC_REPO=Lawoley/buildmedic-demo` + token from
+  `~/.buildmedic/github-token`; `.env` gitignored, verified) and run
+  once, unattended: `python3 -m src.main --once`.
+- **The run crashed at the log download.** Trace
+  `traces/run-20261128-205628-804e9040f9e4.jsonl` stops at seq 8
+  (policy ALLOW for `read_logs`) with **no `run_finished` event**;
+  the process died on an uncaught `http.client.RemoteDisconnected`
+  raised inside `github_client.get_job_log`. Exit code 1. AGENT.md's
+  promised failure behaviour (retry once with backoff, then stop
+  cleanly and record the failure in the trace) did not happen:
+  `_request`'s retry handler catches `URLError`/`HTTPError`/
+  `TimeoutError` only, and a connection drop mid-response is none of
+  those. First defect found only by going live.
+- GitHub verified clean afterwards via API: 0 comments on the
+  commit, 0 issues, 0 PRs, still exactly 1 run. Nothing was posted;
+  no duplicates.
+- Target Acceptance remains **NOT PERFORMED**. Next step is a code
+  fix — treat connection-level failures as the retryable-then-clean-
+  stop case in `src/github_client.py`, and close the trace on
+  unexpected exceptions in `run_once` — then the same unattended
+  run again. Full evidence: ../stones-review-2026-11-28.md §7.
