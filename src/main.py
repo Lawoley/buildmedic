@@ -481,11 +481,30 @@ def main(argv: list[str] | None = None) -> int:
             kill.clear()
             handled = watch_loop(client, args.trace_dir, kill)
             print(f"BuildMedic: watcher stopped; {handled} failure(s) handled")
-            return 0
-        policy = PolicyEngine(JobCard(repo=client.repo))
-        trace = TraceWriter(args.trace_dir)
-        status = run_once(client, trace, policy, kill=kill)
-        print(f"BuildMedic: run {trace.run_id} closed; trace {status}")
+        else:
+            policy = PolicyEngine(JobCard(repo=client.repo))
+            trace = TraceWriter(args.trace_dir)
+            status = run_once(client, trace, policy, kill=kill)
+            print(f"BuildMedic: run {trace.run_id} closed; trace {status}")
+        if server is not None and kill.killed:
+            # The agent has halted; the dashboard stays UP so the kill
+            # state remains visible — its status line reads TRIPPED.
+            # (Before this, main returned and the finally below shut
+            # the server down with the agent, so the page died at the
+            # exact moment it had something to show.) The dashboard
+            # comes down with Ctrl+C, or when an operator removes the
+            # kill marker to start a fresh session. The wait watches
+            # the marker file itself: the switch's in-process latch
+            # stays tripped by design, so it cannot be the exit signal.
+            print(
+                "BuildMedic: agent halted by the kill switch; "
+                "dashboard staying up (Ctrl+C to stop)"
+            )
+            try:
+                while os.path.exists(kill.path):
+                    time.sleep(0.25)
+            except KeyboardInterrupt:
+                pass
         return 0
     finally:
         if server is not None:
