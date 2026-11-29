@@ -83,6 +83,39 @@ class TestDashboard(unittest.TestCase):
         self.assertIn("failure_detected", kinds)
         self.assertIn("run_finished", kinds)
 
+    def test_page_has_status_badge_latest_run_and_policy_panel(self):
+        _, body = self._get("/")
+        # Header: kill-switch badge + agent status pill.
+        self.assertIn('id="kill-badge"', body)
+        self.assertIn('id="agent-status"', body)
+        # Latest-run card and policy panel sections.
+        self.assertIn('id="latest-run"', body)
+        self.assertIn("Latest run", body)
+        self.assertIn('id="policy-panel"', body)
+        self.assertIn("Policy", body)
+        # Trace timeline and run history sections.
+        self.assertIn('id="rows"', body)
+        self.assertIn('id="history-list"', body)
+
+    def test_events_shape_unchanged(self):
+        _, body = self._get("/events")
+        data = json.loads(body)
+        self.assertEqual(set(data), {"trace_file", "events", "killed"})
+        for event in data["events"]:
+            self.assertIn("seq", event)
+            self.assertIn("event", event)
+            self.assertIn("data", event)
+
+    def test_history_summarises_traces(self):
+        status, body = self._get("/history")
+        self.assertEqual(status, 200)
+        runs = json.loads(body)["runs"]
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(runs[0]["run_id"], 4821)
+        self.assertEqual(runs[0]["status"], "COMPLETED")
+        self.assertTrue(runs[0]["trace_file"].startswith("run-"))
+        self.assertIsNotNone(runs[0]["started"])
+
     def test_post_kill_trips_the_switch(self):
         request = urllib.request.Request(
             f"http://127.0.0.1:{self.port}/kill",
