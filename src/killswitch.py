@@ -23,7 +23,11 @@ DEFAULT_KILL_FILE = os.path.join("traces", ".killswitch")
 
 
 def kill_file_path() -> str:
-    return os.environ.get("BUILDMEDIC_KILL_FILE", DEFAULT_KILL_FILE)
+    # An env var that is set but EMPTY (the .env template ships
+    # BUILDMEDIC_KILL_FILE= with no value) must fall back to the
+    # default: an empty path silently breaks the switch — request_kill
+    # cannot write the marker, and no other process can see the trip.
+    return os.environ.get("BUILDMEDIC_KILL_FILE") or DEFAULT_KILL_FILE
 
 
 class KillSwitch:

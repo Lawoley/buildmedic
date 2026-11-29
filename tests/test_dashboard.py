@@ -10,13 +10,25 @@ import os
 import tempfile
 import unittest
 import urllib.request
+from unittest import mock
 
 from src.dashboard import make_server
-from src.killswitch import KillSwitch
+from src.killswitch import DEFAULT_KILL_FILE, KillSwitch, kill_file_path
 from src.trace import TraceWriter
 
 
 class TestKillSwitchUnit(unittest.TestCase):
+    def test_empty_env_value_falls_back_to_default_path(self):
+        # The .env template ships BUILDMEDIC_KILL_FILE= (empty). That
+        # must mean "default", never the empty path: with "" the
+        # dashboard's kill POST crashed on the marker write and the
+        # trip was invisible to every other process (live, 29 Nov).
+        with mock.patch.dict(os.environ, {"BUILDMEDIC_KILL_FILE": ""}):
+            self.assertEqual(kill_file_path(), DEFAULT_KILL_FILE)
+            self.assertEqual(KillSwitch().path, DEFAULT_KILL_FILE)
+        with mock.patch.dict(os.environ, {"BUILDMEDIC_KILL_FILE": "/x/y"}):
+            self.assertEqual(kill_file_path(), "/x/y")
+
     def test_file_marker_trips_and_clears(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "killfile")
