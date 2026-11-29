@@ -392,6 +392,17 @@ def watch_loop(
     seen: set[int] = set()
     handled = 0
     polls = 0
+    # Restart safety: failures that already exist when the watcher starts
+    # are not new — mark them seen so a restart never re-handles a run
+    # it already processed (no duplicate diagnosis comments).
+    try:
+        initial = check_once(client)
+        if initial.failed_run is not None:
+            seen.add(initial.failed_run.get("id"))
+        for earlier in initial.earlier_failures:
+            seen.add(earlier.get("id"))
+    except GitHubError:
+        pass
     while True:
         if kill.killed:
             print("BuildMedic: kill switch tripped; watcher stopping")
