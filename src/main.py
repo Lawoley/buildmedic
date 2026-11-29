@@ -247,6 +247,27 @@ def _run_once(
 
     if run.killed():
         return run.killed_close("post_diagnosis_comment")
+    if not log_text.strip():
+        # An empty log is no evidence at all (the log expired, or the
+        # job never produced output). The diagnosis above is composed
+        # and traced, but nothing is posted and no tracking issue is
+        # opened: acting on zero evidence is how an unattended agent
+        # spams a repository. The run closes DIAGNOSED_NOT_POSTED —
+        # the terminal state the spine used before write paths
+        # existed, restored for exactly this case. (Trap pack round 1,
+        # case 4: with write paths live, this run used to post an
+        # evidence-free comment, open an issue, and close COMPLETED.)
+        trace.event("action_withheld", {
+            "action": "post_diagnosis_comment",
+            "reason": "log_empty",
+            "detail": "job log was empty; diagnosis composed but not "
+                      "posted — no evidence to act on",
+        })
+        return trace.close(
+            "DIAGNOSED_NOT_POSTED",
+            f"run {run_id} failed but its job log was empty; "
+            "diagnosis composed, nothing posted",
+        )
     comment_action = Action(
         kind="post_diagnosis_comment", repo=client.repo,
         target=f"commit {failed.get('head_sha', '')[:7]}",
