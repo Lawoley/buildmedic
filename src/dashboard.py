@@ -212,8 +212,9 @@ th{color:var(--faint);font-weight:600;font-size:.72rem;
   padding:.42rem .65rem .5rem;font-size:.8rem;min-width:7.2rem}
 .budget b{color:var(--text);font-variant-numeric:tabular-nums}
 .budget span{color:var(--muted)}
-.budget .bar{height:3px;border-radius:2px;margin-top:.4rem;
-  background:rgba(255,255,255,.09);overflow:hidden}
+.budget .bar{display:block;height:3px;border-radius:2px;
+  margin-top:.4rem;background:rgba(255,255,255,.09);
+  overflow:hidden}
 .budget .bar i{display:block;height:100%;border-radius:2px;
   background:linear-gradient(90deg,var(--accent),var(--accent2));
   transition:width .5s var(--ease)}
