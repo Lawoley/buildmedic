@@ -38,6 +38,7 @@ from .github_client import GitHubClient, GitHubError, client_from_env
 from .killswitch import KillSwitch
 from .planner import make_planner
 from .policy import Action, JobCard, PolicyEngine
+from .report import ensure_kill_report, report_dir_for, write_report_for_trace
 from .trace import TraceWriter, traced_run_ids
 from .watcher import check_once
 
@@ -73,10 +74,23 @@ class _Run:
 
     def killed_close(self, stage: str) -> str:
         self.trace.event("kill_switch_tripped", {"stage": stage})
-        return self.trace.close(
+        path = self.trace.close(
             "KILLED", f"kill switch tripped before {stage}; "
             "pending actions discarded, nothing partial posted",
         )
+        # Seal the incident report from the just-closed trace: what
+        # the agent had done, what policy decided, and whether the
+        # chain still verifies. A report failure must never break the
+        # kill path — the halt already happened; it is reported on
+        # stderr instead.
+        try:
+            write_report_for_trace(path, report_dir_for(self.trace.dir))
+        except Exception as exc:  # noqa: BLE001 — never block a kill
+            print(
+                f"BuildMedic: incident report failed: {exc}",
+                file=sys.stderr,
+            )
+        return path
 
 
 def _pin_requirements(content: str, package: str, version: str) -> str:
@@ -429,6 +443,19 @@ def watch_loop(
     while True:
         if kill.killed:
             print("BuildMedic: kill switch tripped; watcher stopping")
+            # If the trip landed between runs, no trace closed KILLED
+            # and killed_close never ran: seal the honest idle report
+            # (recent activity, no run active). If a run WAS halted,
+            # its report already exists and this is a no-op lookup.
+            try:
+                ensure_kill_report(
+                    trace_dir, report_dir_for(trace_dir), kill.path
+                )
+            except Exception as exc:  # noqa: BLE001 — never block a kill
+                print(
+                    f"BuildMedic: incident report failed: {exc}",
+                    file=sys.stderr,
+                )
             return handled
         polls += 1
         try:
