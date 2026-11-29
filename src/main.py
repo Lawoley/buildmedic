@@ -233,6 +233,7 @@ def _run_once(
         "evidence_lines": len(diagnosis.evidence),
         "is_new_failure": diagnosis.is_new_failure,
         "fix_pin": list(diagnosis.fix_pin) if diagnosis.fix_pin else None,
+        "failing_tests": [f["test"] for f in diagnosis.failing_tests],
     })
 
     # 5. Compose the diagnosis comment fully in memory, then post it

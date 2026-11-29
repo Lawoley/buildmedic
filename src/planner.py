@@ -104,6 +104,80 @@ def extract_fix_pin(log_text: str) -> tuple[str, str] | None:
     return None
 
 
+# GitHub Actions prefixes every log line with an ISO timestamp; pytest's
+# own structure only becomes visible once that prefix is stripped.
+_GH_TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z\s+")
+_FAILED_SUMMARY = re.compile(r"^FAILED\s+(\S+)\s+-\s+(.+)$")
+_SECTION_HEADER = re.compile(r"^_{3,}\s+(.+?)\s+_{3,}$")
+_E_LINE = re.compile(r"^E\s+(.*\S)\s*$")
+_SOURCE_LINE = re.compile(r"^>\s+(.*\S)\s*$")
+
+
+def extract_failing_tests(log_text: str) -> list[dict]:
+    """Extract per-test failure detail from pytest output in a CI log.
+
+    One dict per failing test: {"test": nodeid, "error": summary,
+    "assertion": [detail lines]}. The summary comes from pytest's short
+    test summary (``FAILED <nodeid> - <error>``); the assertion detail
+    is the source line pytest marks with ``>`` plus the ``E ...`` lines
+    from that test's FAILURES section. Returns [] when the log carries
+    no pytest summary — the diagnosis then stays at class level.
+    """
+    lines = [
+        _GH_TIMESTAMP.sub("", line).strip() for line in log_text.splitlines()
+    ]
+    failures: list[dict] = []
+    by_name: dict[str, dict] = {}
+    for line in lines:
+        match = _FAILED_SUMMARY.match(line)
+        if match:
+            entry = {
+                "test": match.group(1),
+                "error": match.group(2).strip(),
+                "assertion": [],
+            }
+            failures.append(entry)
+            by_name[match.group(1).rsplit("::", 1)[-1]] = entry
+    if not failures:
+        return failures
+
+    current: dict | None = None
+    in_failures = False
+    for line in lines:
+        if line.startswith("====") and "FAILURES" in line:
+            in_failures = True
+            continue
+        if line.startswith("====") and "short test summary" in line:
+            break
+        if not in_failures:
+            continue
+        header = _SECTION_HEADER.match(line)
+        if header:
+            current = by_name.get(header.group(1))
+            continue
+        if current is None:
+            continue
+        e_line = _E_LINE.match(line)
+        if e_line:
+            current["assertion"].append(e_line.group(1))
+            continue
+        source = _SOURCE_LINE.match(line)
+        if source and not current["assertion"]:
+            current["assertion"].append(f"line: {source.group(1)}")
+
+    if len(failures) == 1 and not failures[0]["assertion"]:
+        # No section matched (truncated log?): fall back to every
+        # E-line in the log — with one failing test they are its own.
+        failures[0]["assertion"] = [
+            match.group(1)
+            for line in lines
+            if (match := _E_LINE.match(line))
+        ][:5]
+    for entry in failures:
+        entry["assertion"] = entry["assertion"][:5]
+    return failures
+
+
 @dataclass
 class Diagnosis:
     failure_class: str
@@ -114,6 +188,9 @@ class Diagnosis:
     is_new_failure: bool = True
     # (package, version) when the log explicitly demands this pin.
     fix_pin: tuple[str, str] | None = None
+    # Per-test detail for broken_test diagnoses: one dict per failing
+    # test ({"test", "error", "assertion"}) from extract_failing_tests.
+    failing_tests: list[dict] = field(default_factory=list)
 
     def to_comment(self, run_url: str) -> str:
         """Compose the diagnosis comment from the fixed template.
@@ -125,9 +202,22 @@ class Diagnosis:
         evidence_block = "\n".join(f"    {line}" for line in self.evidence)
         if not evidence_block:
             evidence_block = "    (no evidence lines extracted)"
+        specific = ""
+        if self.failing_tests:
+            parts = []
+            for failing in self.failing_tests:
+                part = (
+                    f"**Failing test:** `{failing['test']}`"
+                    f" — {failing['error']}"
+                )
+                for detail in failing.get("assertion", []):
+                    part += f"\n- {detail}"
+                parts.append(part)
+            specific = "\n".join(parts) + "\n\n"
         return (
             "## BuildMedic diagnosis\n\n"
             f"**Failure:** {self.label}\n\n"
+            f"{specific}"
             f"**Run:** {run_url}\n\n"
             "**Evidence from the logs:**\n\n"
             "```\n"
@@ -173,6 +263,11 @@ class StubPlanner:
                 extract_fix_pin(log.text)
                 if failure_class == "dependency_error"
                 else None
+            ),
+            failing_tests=(
+                extract_failing_tests(log.text)
+                if failure_class == "broken_test"
+                else []
             ),
         )
 
