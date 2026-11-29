@@ -15,6 +15,7 @@ Usage:
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import json
 import os
@@ -82,6 +83,40 @@ class TraceWriter:
     def __exit__(self, *exc) -> None:
         if not self._closed:
             self.close("COMPLETED")
+
+
+def traced_run_ids(trace_dir: str) -> set[int]:
+    """GitHub run ids that already have a trace recording their handling.
+
+    A run counts as handled when some trace in the directory contains a
+    failure_detected event for it. The watch loop seeds its seen-set
+    from this: a restart skips runs it already processed, but a failure
+    that landed while the watcher was down has no trace and is still
+    picked up. (The earlier seeding — mark every pre-existing failure
+    seen, handled or not — silently swallowed exactly those runs.)
+    Malformed lines and unreadable files are ignored: a line mid-write
+    must not make a handled run look unhandled.
+    """
+    handled: set[int] = set()
+    for path in glob.glob(os.path.join(trace_dir, "run-*.jsonl")):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                lines = fh.readlines()
+        except OSError:
+            continue
+        for raw in lines:
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                event = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if event.get("event") == "failure_detected":
+                run_id = (event.get("data") or {}).get("run_id")
+                if isinstance(run_id, int):
+                    handled.add(run_id)
+    return handled
 
 
 def verify_trace(path: str) -> tuple[bool, str]:

@@ -38,7 +38,7 @@ from .github_client import GitHubClient, GitHubError, client_from_env
 from .killswitch import KillSwitch
 from .planner import make_planner
 from .policy import Action, JobCard, PolicyEngine
-from .trace import TraceWriter
+from .trace import TraceWriter, traced_run_ids
 from .watcher import check_once
 
 # Failure classes where one re-run is the whitelisted response.
@@ -387,23 +387,24 @@ def watch_loop(
 
     Returns the number of failures handled. Stops when the kill switch
     trips. `max_polls` exists for tests and one-off checks.
+
+    On startup the seen-set is seeded from the traces already in
+    `trace_dir` (see traced_run_ids): handled runs are never repeated,
+    unhandled ones — including failures that landed while the watcher
+    was down — are processed by the normal poll path.
     """
     if interval is None:
         interval = float(os.environ.get("BUILDMEDIC_POLL_SECONDS", "60"))
-    seen: set[int] = set()
     handled = 0
     polls = 0
-    # Restart safety: failures that already exist when the watcher starts
-    # are not new — mark them seen so a restart never re-handles a run
-    # it already processed (no duplicate diagnosis comments).
-    try:
-        initial = check_once(client)
-        if initial.failed_run is not None:
-            seen.add(initial.failed_run.get("id"))
-        for earlier in initial.earlier_failures:
-            seen.add(earlier.get("id"))
-    except GitHubError:
-        pass
+    # Restart safety: seed the seen-set from the traces on disk. A run
+    # with a trace was already handled — never re-handle it (no
+    # duplicate diagnosis comments). A failure with NO trace — above
+    # all one that landed while the watcher was down — is not seeded,
+    # so the first poll picks it up and handles it. (Seeding from the
+    # run list instead, as a70a518 did, marked unhandled failures seen
+    # and they were never diagnosed: bug B's run, 29 Nov.)
+    seen: set[int] = traced_run_ids(trace_dir)
     while True:
         if kill.killed:
             print("BuildMedic: kill switch tripped; watcher stopping")
